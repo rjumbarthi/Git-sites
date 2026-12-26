@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connect AI · TaskEra</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<h1>Connect AI to TaskEra</h1>
+<p id="msg">Loading…</p>
+
+<form id="signin" hidden>
+  <p>Sign in with your TaskEra account.</p>
+  <input id="email" type="email" placeholder="Email" autocomplete="email" required>
+  <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+  <input id="code" inputmode="numeric" placeholder="Email code" hidden>
+  <button type="submit">Sign in</button>
+  <button type="button" id="otp">Email me a code</button>
+  <button type="button" data-p="google">Google</button>
+  <button type="button" data-p="apple">Apple</button>
+</form>
+
+<section id="consent" hidden>
+  <p><strong id="app"></strong> wants to connect to your account <span id="who"></span>.</p>
+  <p>It will be able to <strong>read, add, edit and complete</strong> your tasks, habits, goals,
+  notes and calendar events. It can also read your habit history, focus sessions, quadrant names
+  and time zone. It cannot delete anything.</p>
+  <p>That data is sent to <strong id="app2"></strong>, a third-party AI service, and handled under
+  its own privacy policy. You will return to <code id="to"></code>.</p>
+  <button id="allow">Allow</button> <button id="deny">Cancel</button>
+</section>
+
+<section id="manage" hidden>
+  <h2>Connected apps</h2>
+  <ul id="grants"></ul>
+  <button id="out">Sign out</button>
+</section>
+
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+const URL_ = "https://dutlcoxtxmnqektttffg.supabase.co";
+const KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR1dGxjb3h0eG1ucWVrdHR0ZmZnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAyMTk2MzcsImV4cCI6MjA5NTc5NTYzN30.zWEkDSfSH8IS8IuhTx7f3bzoRkwo9FnILvOk2aGmxoM";
+const sb = createClient(URL_, KEY);
+const $ = (id) => document.getElementById(id);
+const id = new URLSearchParams(location.search).get("authorization_id");
+const show = (el, text = "") => {
+  for (const s of ["signin", "consent", "manage"]) $(s).hidden = s !== el;
+  $("msg").textContent = text;
+};
+const check = ({ data, error }) => { if (error) { $("msg").textContent = error.message; throw error; } return data; };
+
+async function start() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return show("signin");
+  if (!id) return grants();
+  const d = check(await sb.auth.oauth.getAuthorizationDetails(id));
+  if (!d.authorization_id) return location.replace(d.redirect_url);
+  $("app").textContent = $("app2").textContent = d.client.name;
+  $("who").textContent = session.user.email;
+  $("to").textContent = new URL(d.redirect_uri).host || d.redirect_uri;
+  show("consent");
+}
+
+async function grants() {
+  const list = check(await sb.auth.oauth.listGrants());
+  $("grants").replaceChildren(...list.map((g) => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.textContent = "Disconnect";
+    b.onclick = async () => { check(await sb.auth.oauth.revokeGrant({ clientId: g.client.id })); grants(); };
+    li.append(g.client.name + " ", b);
+    return li;
+  }));
+  show("manage", list.length ? "" : "No apps connected.");
+}
+
+$("allow").onclick = async () => location.replace(check(await sb.auth.oauth.approveAuthorization(id)).redirect_url);
+$("deny").onclick = async () => location.replace(check(await sb.auth.oauth.denyAuthorization(id)).redirect_url);
+$("out").onclick = async () => { await sb.auth.signOut(); start(); };
+
+$("signin").onsubmit = async (e) => {
+  e.preventDefault();
+  const email = $("email").value;
+  check($("code").hidden
+    ? await sb.auth.signInWithPassword({ email, password: $("pass").value })
+    : await sb.auth.verifyOtp({ email, token: $("code").value, type: "email" }));
+  start();
+};
+$("otp").onclick = async () => {
+  if (!$("email").reportValidity()) return;
+  check(await sb.auth.signInWithOtp({ email: $("email").value, options: { shouldCreateUser: false } }));
+  $("code").hidden = false;
+  $("msg").textContent = "Enter the code from your email, then Sign in.";
+};
+for (const b of document.querySelectorAll("[data-p]")) {
+  b.onclick = () => sb.auth.signInWithOAuth({ provider: b.dataset.p, options: { redirectTo: location.href } });
+}
+start();
+</script>
+</body>
+</html>
